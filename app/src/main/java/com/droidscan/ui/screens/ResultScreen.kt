@@ -31,6 +31,8 @@ fun ResultScreen(vm: AppViewModel, id: String, onTests: () -> Unit, onEquipment:
     val x = loaded ?: run { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }; return }
     val l = LocalLang.current
     val tabs = listOf(tr("Resumen", "Summary"), "Hardware", tr("Sistema", "System"), tr("Hallazgos", "Findings"))
+    val repairs by vm.observeRepairs(x.entity.id).collectAsState(initial = emptyList())
+    val repairMap = repairs.associate { it.findingKey to it.done }
 
     Column(Modifier.fillMaxSize()) {
         ScrollableTabRow(tab, edgePadding = 12.dp, containerColor = Bg) { tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }) } }
@@ -39,11 +41,7 @@ fun ResultScreen(vm: AppViewModel, id: String, onTests: () -> Unit, onEquipment:
                 0 -> summaryTab(x, vm, alive && session == id, onTests, onEquipment)
                 1 -> hardwareTab(x, l)
                 2 -> systemTab(x, l)
-                else -> {
-                    val repairs by vm.observeRepairs(x.entity.id).collectAsState(initial = emptyList())
-                    val repairMap = repairs.associate { it.findingKey to it.done }
-                    findingsTab(x, vm, repairMap)
-                }
+                else -> findingsTab(x, vm, repairMap)
             }
         }
         Surface(color = Surface1) {
