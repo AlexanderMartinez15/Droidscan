@@ -246,8 +246,7 @@ class Analyzer(private val l: Lang) {
         else if (dv != null) { a.hasData = true; a.score = 100.0 - errs.size * 15 }
         if (scored.isNotEmpty() && errs.isNotEmpty()) a.hit(errs.size * 5)
         ids.filter { t[it] == TestStatus.FAIL }.forEach { id -> val name = com.droidscan.tests.PhysicalTests.byId(id).name(l)
-            f(Severity.MEDIUM, Cat.PERIPHERALS, l.t("Falla en prueba física: $name", "Physical test failed: $name"), l.t("Verificado por el técnico.", "Verified by the technician."), l.t("Ver nota del técnico.", "See technician note."),
-                l.t("Revise o reemplace: $name", "Inspect or replace: $name"), l.t("Revise o reemplace: $name", "Inspect or replace: $name")) }
+            f(Severity.MEDIUM, Cat.PERIPHERALS, "Falla en prueba física: $name", "Physical test failed: $name", "Verificado por el técnico.", "Verified by the technician.", "Revise o reemplace: $name", "Inspect or replace: $name") }
         errs.forEach { e -> f(Severity.LOW, Cat.PERIPHERALS, "Periférico con error: ${e.name} (código ${e.errorCode})", "Peripheral with error: ${e.name} (code ${e.errorCode})", "Driver o dispositivo.", "Driver or device.", "Reinstale el controlador.", "Reinstall the driver.") }
         d.gpus.filter { (it.errorCode ?: 0) != 0 }.forEach { g -> a.hit(10); f(Severity.MEDIUM, Cat.PERIPHERALS, "GPU con error: ${g.name} (código ${g.errorCode})", "GPU error: ${g.name} (code ${g.errorCode})", "Driver dañado o falla de la tarjeta.", "Damaged driver or failing card.", "Reinstale el driver gráfico del fabricante.", "Reinstall the vendor graphics driver.") }
         d.gpus.forEach { g -> if ((g.temperatureC ?: 0.0) >= 90) f(Severity.HIGH, Cat.CPU, "GPU muy caliente: ${g.name} (${g.temperatureC} °C)", "GPU very hot: ${g.name} (${g.temperatureC} °C)", "Refrigeración insuficiente.", "Insufficient cooling.", "Limpieza y cambio de pasta térmica.", "Cleaning and thermal paste.") }
