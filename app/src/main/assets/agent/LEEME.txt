@@ -1,0 +1,22 @@
+DroidScan - Agente portátil para Windows 10/11
+==============================================
+
+1. Haga doble clic en DroidScan.cmd (puede ejecutarlo directamente desde el teléfono).
+2. Acepte el aviso de Control de cuentas de usuario (UAC) para un diagnóstico completo.
+   Si lo rechaza, el diagnóstico continúa en modo limitado.
+3. Para recibir el resultado y controlar las pruebas desde el teléfono, active
+   "Anclaje USB" (USB tethering) en el teléfono. Si no lo activa, el resultado se
+   envía como archivo a Documents\DroidScan\Inbox por Transferencia de archivos (MTP).
+
+Garantías:
+- No instala nada, no crea servicios ni tareas, no modifica el registro.
+- Solo lectura. Las pruebas intensivas (estrés CPU, SFC) solo se ejecutan si el
+  técnico las autoriza desde el teléfono.
+- No usa Internet. Solo se comunica con el teléfono por el cable USB.
+- Archivos temporales en %TEMP%\DroidScan_* que se eliminan al terminar.
+
+Opcional (mayor cobertura):
+- Copie smartctl.exe (smartmontools, GPL) junto a DroidScan.cmd en un pendrive,
+  o tenga smartmontools instalado, para leer sectores reasignados/pendientes.
+- Si LibreHardwareMonitor (MPL 2.0) está en ejecución, se leen sus sensores de
+  temperatura y ventiladores por WMI.

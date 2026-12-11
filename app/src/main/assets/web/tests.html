@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DroidScan · Pruebas físicas</title>
+<style>
+:root{--bg:#0F172A;--panel:#1E293B;--line:#334155;--text:#E2E8F0;--muted:#94A3B8;--ok:#22C55E;--warn:#EAB308;--bad:#EF4444;--blue:#3B82F6}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:16px/1.5 "Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:14px 24px;border-bottom:1px solid var(--line)}
+header b{font-size:20px;letter-spacing:.02em}
+header span{color:var(--muted)}
+main{padding:24px;max-width:1200px;margin:auto}
+h1{font-size:28px;margin:0 0 6px}
+p.hint{color:var(--muted);margin:0 0 20px;max-width:70ch}
+button{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:10px 18px;font:inherit;cursor:pointer}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+button:focus-visible{outline:3px solid #93C5FD;outline-offset:2px}
+.kb{display:flex;flex-direction:column;gap:6px;user-select:none}
+.row{display:flex;gap:6px}
+.key{flex:1 0 0;min-width:34px;height:46px;border:1px solid var(--line);border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--muted);background:var(--panel)}
+.key.hit{background:var(--ok);color:#052e16;border-color:var(--ok);font-weight:600}
+.key.down{outline:2px solid #fff}
+.stats{display:flex;gap:28px;margin:18px 0;font-size:15px}
+.stats div b{display:block;font-size:26px}
+#pad{height:360px;border:1px dashed var(--line);border-radius:12px;position:relative;overflow:hidden;background:var(--panel)}
+#pad canvas{position:absolute;inset:0}
+.btns{display:flex;gap:10px;margin-top:14px}
+.btns div{padding:8px 14px;border-radius:6px;border:1px solid var(--line)}
+.btns div.hit{background:var(--ok);color:#052e16}
+#screen{position:fixed;inset:0;display:none;cursor:none;z-index:9}
+#screen small{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);color:#888;mix-blend-mode:difference}
+#grid{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;height:60vh}
+#grid div{background:var(--panel);border-radius:4px}
+#grid div.hit{background:var(--ok)}
+.wait{color:var(--muted);font-size:18px;margin-top:20vh;text-align:center}
+.sent{color:var(--ok);margin-left:12px}
+</style>
+</head>
+<body>
+<header><b>DroidScan</b><span id="status">Conectado al teléfono · las pruebas se eligen desde DroidScan</span></header>
+<main id="app"><p class="wait">Esperando que el técnico elija una prueba en el teléfono…</p></main>
+<div id="screen"><small>Clic o flecha → siguiente color · Esc para salir</small></div>
+<script>
+"use strict";
+const app=document.getElementById('app');
+let current=null, metrics={};
+async function post(test,data,suggested){
+  try{await fetch('/api/tests/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({test,metrics:data,suggested})});
+  const s=document.getElementById('sent'); if(s){s.textContent='Enviado al teléfono ✓';}}catch(e){}
+}
+async function poll(){
+  try{const r=await fetch('/api/tests/state',{cache:'no-store'}); const j=await r.json();
+    if(j.test!==current){current=j.test; render(current);}
+    document.getElementById('status').textContent='Conectado al teléfono · las pruebas se eligen desde DroidScan';
+  }catch(e){document.getElementById('status').textContent='Sin conexión con el teléfono…';}
+  setTimeout(poll,1000);
+}
+function render(t){
+  document.onkeydown=document.onkeyup=null;
+  ({screen:screenTest,keyboard:keyboardTest,mouse:mouseTest,touch:touchTest,audio:audioTest}[t]||waitView)();
+}
+function waitView(){app.innerHTML='<p class="wait">Esperando que el técnico elija una prueba en el teléfono…</p>';}
+
+/* ---------- Pantalla / píxeles muertos ---------- */
+function screenTest(){
+  app.innerHTML=`<h1>Pantalla y píxeles muertos</h1><p class="hint">Se mostrarán colores sólidos a pantalla completa. Busque puntos negros, brillantes o de otro color, manchas y zonas con brillo desigual.</p><button id="go">Iniciar en pantalla completa</button><span id="sent" class="sent"></span>`;
+  const colors=['#FF0000','#00FF00','#0000FF','#FFFFFF','#000000','#808080','linear-gradient(90deg,#000,#fff)'];
+  let i=0; const sc=document.getElementById('screen');
+  function show(){sc.style.background=colors[i];}
+  function next(){i++; if(i>=colors.length){end();} else show();}
+  function end(){sc.style.display='none'; document.onkeydown=null; if(document.fullscreenElement)document.exitFullscreen();
+    post('screen',{colorsShown:Math.min(i,colors.length),total:colors.length,resolution:screen.width*devicePixelRatio+'x'+screen.height*devicePixelRatio},null);}
+  document.getElementById('go').onclick=()=>{i=0;show();sc.style.display='block';document.documentElement.requestFullscreen().catch(()=>{});
+    sc.onclick=next; document.onkeydown=e=>{if(e.key==='Escape')end(); else if(['ArrowRight',' ','Enter'].includes(e.key))next();};};
+}
+
+/* ---------- Teclado ---------- */
+function keyboardTest(){
+  const L=[["Escape","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12","Delete"],
+  ["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],
+  ["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],
+  ["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],
+  ["ShiftLeft","IntlBackslash","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],
+  ["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ControlRight","ArrowLeft","ArrowUp","ArrowDown","ArrowRight"]];
+  const label=c=>c.replace(/^Key|^Digit/,'').replace('Left',' I').replace('Right',' D').replace('Arrow','↕ ').replace('Backquote','º').replace('IntlBackslash','<>').replace('Semicolon','Ñ');
+  app.innerHTML=`<h1>Teclado</h1><p class="hint">Pulse cada tecla una vez. Las teclas que respondan se marcan en verde. Las teclas Fn y algunas multimedia no llegan al navegador.</p>
+  <div class="kb">${L.map(r=>`<div class="row">${r.map(k=>`<div class="key" data-k="${k}" style="flex-grow:${k==='Space'?6:(k.length>9?1.6:1)}">${label(k)}</div>`).join('')}</div>`).join('')}</div>
+  <div class="stats"><div><b id="n">0</b>teclas distintas</div><div><b id="tot">${L.flat().length}</b>en el diagrama</div><div><b id="extra">0</b>fuera del diagrama</div></div>
+  <button id="send">Enviar resultado</button><span id="sent" class="sent"></span>`;
+  const hit=new Set(), extra=new Set();
+  document.onkeydown=e=>{e.preventDefault(); const el=app.querySelector(`[data-k="${e.code}"]`);
+    if(el){el.classList.add('hit','down');hit.add(e.code);} else extra.add(e.code);
+    document.getElementById('n').textContent=hit.size; document.getElementById('extra').textContent=extra.size;};
+  document.onkeyup=e=>{const el=app.querySelector(`[data-k="${e.code}"]`); if(el)el.classList.remove('down');};
+  document.getElementById('send').onclick=()=>{const all=L.flat(); const missing=all.filter(k=>!hit.has(k)&&k!=='IntlBackslash');
+    post('keyboard',{pressed:hit.size,total:all.length,missing},missing.length===0?'PASS':(missing.length<=3?'WARNING':'FAIL'));};
+}
+
+/* ---------- Mouse / touchpad ---------- */
+function mouseTest(){
+  app.innerHTML=`<h1>Mouse y touchpad</h1><p class="hint">Dibuje dentro del recuadro, pulse botón izquierdo, derecho y central, haga doble clic y use la rueda o el desplazamiento con dos dedos.</p>
+  <div id="pad"><canvas id="cv"></canvas></div>
+  <div class="btns"><div id="b0">Izquierdo</div><div id="b2">Derecho</div><div id="b1">Central</div><div id="dbl">Doble clic</div><div id="wh">Rueda / scroll</div></div>
+  <div class="stats"><div><b id="dist">0</b>px recorridos</div></div><button id="send">Enviar resultado</button><span id="sent" class="sent"></span>`;
+  const pad=document.getElementById('pad'),cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+  cv.width=pad.clientWidth;cv.height=pad.clientHeight; ctx.strokeStyle='#3B82F6';ctx.lineWidth=3;
+  const m={left:false,right:false,middle:false,dbl:false,wheel:false,dist:0}; let last=null;
+  pad.oncontextmenu=e=>e.preventDefault();
+  pad.onmousedown=e=>{e.preventDefault();const k=['left','middle','right'][e.button];if(k){m[k]=true;document.getElementById('b'+e.button).classList.add('hit');}};
+  pad.ondblclick=()=>{m.dbl=true;document.getElementById('dbl').classList.add('hit');};
+  pad.onwheel=e=>{e.preventDefault();m.wheel=true;document.getElementById('wh').classList.add('hit');};
+  pad.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+    if(last){ctx.beginPath();ctx.moveTo(last[0],last[1]);ctx.lineTo(x,y);ctx.stroke();m.dist+=Math.hypot(x-last[0],y-last[1]);}
+    last=[x,y];document.getElementById('dist').textContent=Math.round(m.dist);};
+  pad.onmouseleave=()=>last=null;
+  document.getElementById('send').onclick=()=>{const ok=m.left&&m.right&&m.dist>300; post('mouse',m,ok&&m.wheel?'PASS':(ok?'WARNING':'FAIL'));};
+}
+
+/* ---------- Pantalla táctil ---------- */
+function touchTest(){
+  const n=48;
+  app.innerHTML=`<h1>Pantalla táctil</h1><p class="hint">Toque o deslice el dedo por todas las celdas. Si el equipo no tiene pantalla táctil, envíe el resultado sin tocar.</p>
+  <div id="grid">${'<div></div>'.repeat(n)}</div><div class="stats"><div><b id="tc">0</b>de ${n} celdas</div><div><b>${navigator.maxTouchPoints||0}</b>puntos táctiles admitidos</div></div>
+  <button id="send">Enviar resultado</button><span id="sent" class="sent"></span>`;
+  const g=document.getElementById('grid'); let hits=0, touches=0;
+  function mark(x,y){const el=document.elementFromPoint(x,y); if(el&&el.parentElement===g&&!el.classList.contains('hit')){el.classList.add('hit');hits++;document.getElementById('tc').textContent=hits;}}
+  g.addEventListener('touchstart',e=>{touches++;e.preventDefault();for(const t of e.touches)mark(t.clientX,t.clientY);},{passive:false});
+  g.addEventListener('touchmove',e=>{e.preventDefault();for(const t of e.touches)mark(t.clientX,t.clientY);},{passive:false});
+  document.getElementById('send').onclick=()=>{const supported=(navigator.maxTouchPoints||0)>0;
+    post('touch',{supported,maxTouchPoints:navigator.maxTouchPoints||0,cellsTouched:hits,cells:n,touchEvents:touches},
+      !supported?'NOT_AVAILABLE':(hits===n?'PASS':(hits>=n*0.9?'WARNING':'FAIL')));};
+}
+
+/* ---------- Altavoces ---------- */
+function audioTest(){
+  app.innerHTML=`<h1>Altavoces</h1><p class="hint">Suba el volumen. Pulse cada botón y confirme en el teléfono que el sonido sale por el lado correcto y sin distorsión.</p>
+  <div class="btns"><button id="l">Izquierdo</button><button id="r">Derecho</button><button id="s" class="ghost">Barrido 100 Hz – 8 kHz</button></div>
+  <div class="stats"><div><b id="played">0</b>reproducciones</div></div><button id="send">Enviar resultado</button><span id="sent" class="sent"></span>`;
+  let ctx=null, played={left:0,right:0,sweep:0};
+  function tone(pan,sweep){ctx=ctx||new AudioContext(); const o=ctx.createOscillator(),g=ctx.createGain(),p=ctx.createStereoPanner();
+    p.pan.value=pan; o.frequency.value=sweep?100:440; g.gain.value=0.25; o.connect(g).connect(p).connect(ctx.destination);
+    const t=ctx.currentTime; if(sweep)o.frequency.exponentialRampToValueAtTime(8000,t+4); o.start(t); o.stop(t+(sweep?4:1.2));
+    document.getElementById('played').textContent=played.left+played.right+played.sweep;}
+  document.getElementById('l').onclick=()=>{played.left++;tone(-1,false);};
+  document.getElementById('r').onclick=()=>{played.right++;tone(1,false);};
+  document.getElementById('s').onclick=()=>{played.sweep++;tone(0,true);};
+  document.getElementById('send').onclick=()=>post('audio',played,null);
+}
+poll();
+</script>
+</body>
+</html>

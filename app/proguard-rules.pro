@@ -1,0 +1,1 @@
+-keep class com.droidscan.data.db.** { *; }
