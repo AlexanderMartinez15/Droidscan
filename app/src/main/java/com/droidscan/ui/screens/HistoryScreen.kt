@@ -25,9 +25,11 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun HistoryScreen(vm: AppViewModel, onOpen: (String) -> Unit, onCompare: (String, String) -> Unit) {
+fun HistoryScreen(vm: AppViewModel, onOpen: (String) -> Unit, onCompare: (String, String) -> Unit, onEquipment: (String) -> Unit) {
     val q by vm.query.collectAsStateWithLifecycle()
     val list by vm.history.collectAsStateWithLifecycle()
+    val equipment by vm.equipment.collectAsStateWithLifecycle()
+    var tab by remember { mutableIntStateOf(0) }
     var selecting by remember { mutableStateOf(false) }
     val sel = remember { mutableStateListOf<String>() }
     var toDelete by remember { mutableStateOf<String?>(null) }
@@ -36,6 +38,18 @@ fun HistoryScreen(vm: AppViewModel, onOpen: (String) -> Unit, onCompare: (String
         Text(tr("Historial", "History"), style = MaterialTheme.typography.headlineMedium)
         OutlinedTextField(q, { vm.query.value = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp), leadingIcon = { Icon(Icons.Filled.Search, null) },
             placeholder = { Text(tr("Modelo, n.º de serie, cliente u orden", "Model, serial, customer or order")) }, singleLine = true)
+        TabRow(tab, containerColor = Bg) {
+            Tab(tab == 0, { tab = 0 }, text = { Text(tr("Equipos", "Computers")) })
+            Tab(tab == 1, { tab = 1 }, text = { Text(tr("Diagnósticos", "Diagnoses")) })
+        }
+        if (tab == 0) {
+            if (equipment.isEmpty()) Text(tr("Sin resultados.", "No results."), color = TextMuted, modifier = Modifier.padding(top = 24.dp))
+            LazyColumn(contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(equipment, key = { it.e.id }) { s -> EquipmentRow(s) { onEquipment(s.e.id) } }
+            }
+            return@Column
+        }
+        Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             FilterChip(selecting, { selecting = !selecting; sel.clear() }, { Text(tr("Comparar antes/después", "Compare before/after")) })
             Spacer(Modifier.weight(1f))

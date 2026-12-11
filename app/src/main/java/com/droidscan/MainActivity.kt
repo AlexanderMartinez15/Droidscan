@@ -1,5 +1,6 @@
 package com.droidscan
 
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -56,10 +57,11 @@ class MainActivity : ComponentActivity() {
                             composable("home") { HomeScreen(vm, onStart = { nav.navigate("connection") }, onOpen = { nav.navigate("result/$it") }) }
                             composable("connection") { ConnectionScreen(vm) { id -> nav.navigate("scan/$id") { popUpTo("home") } } }
                             composable("scan/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e -> val id = e.arguments!!.getString("id")!!
-                                ScanScreen(vm, id, onResult = { nav.navigate("result/$id") { popUpTo("home") } }, onTests = { nav.navigate("tests/$id") }) }
-                            composable("result/{id}") { e -> val id = e.arguments!!.getString("id")!!; ResultScreen(vm, id) { nav.navigate("tests/$id") } }
+                                ScanScreen(vm, id, onResult = { nav.navigate("result/$id") { popUpTo("home") } }, onTests = { nav.navigate("tests/$id") }, onEquipment = { nav.navigate("equipment/${Uri.encode(it)}") }) }
+                            composable("result/{id}") { e -> val id = e.arguments!!.getString("id")!!; ResultScreen(vm, id, onTests = { nav.navigate("tests/$id") }, onEquipment = { nav.navigate("equipment/${Uri.encode(it)}") }) }
                             composable("tests/{id}") { e -> PhysicalTestScreen(vm, e.arguments!!.getString("id")!!) }
-                            composable("history") { HistoryScreen(vm, onOpen = { nav.navigate("result/$it") }, onCompare = { a, b -> nav.navigate("compare/$a/$b") }) }
+                            composable("history") { HistoryScreen(vm, onOpen = { nav.navigate("result/$it") }, onCompare = { a, b -> nav.navigate("compare/$a/$b") }, onEquipment = { nav.navigate("equipment/${Uri.encode(it)}") }) }
+                            composable("equipment/{key}") { e -> EquipmentScreen(vm, e.arguments!!.getString("key")!!, onOpen = { nav.navigate("result/$it") }, onCompare = { a, b -> nav.navigate("compare/$a/$b") }) }
                             composable("compare/{a}/{b}") { e -> CompareScreen(vm, e.arguments!!.getString("a")!!, e.arguments!!.getString("b")!!) }
                             composable("settings") { SettingsScreen(vm) }
                         }

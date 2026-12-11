@@ -1,5 +1,6 @@
 package com.droidscan.ui.screens
 
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Intent
 import android.provider.Settings
@@ -16,7 +17,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.droidscan.i18n.tr
+import com.droidscan.transport.HidPhase
 import com.droidscan.transport.InboxWatcher
+import com.droidscan.transport.KbLayout
 import com.droidscan.ui.AppViewModel
 import com.droidscan.ui.components.*
 import com.droidscan.ui.theme.*
@@ -69,6 +72,71 @@ fun ConnectionScreen(vm: AppViewModel, onReceived: (String) -> Unit) {
             Spacer(Modifier.height(8.dp))
             if (settings.inboxTreeUri != null) Chip(tr("Carpeta autorizada", "Folder authorized"), Good)
             else OutlinedButton({ pickInbox.launch(InboxWatcher.INITIAL_URI) }, Modifier.fillMaxWidth()) { Text(tr("Autorizar carpeta Inbox", "Authorize Inbox folder")) }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (usb.tetherIp != null) BleRunCard(vm, settings.bleLayout) { vm.updateSettings { s -> s.copy(bleLayout = it) } }
+    }
+}
+
+/**
+ * Modo automático: el teléfono se presenta ante la PC como teclado Bluetooth y escribe por ti
+ * el comando que descarga y ejecuta el agente (paso 2). Requiere emparejar la PC una sola vez
+ * por Bluetooth, desde Ajustes del sistema del teléfono, y que la sesión de Windows esté abierta.
+ */
+@SuppressLint("MissingPermission") // devicesShown solo pasa a true tras conceder BLUETOOTH_CONNECT (o en API < 31, donde no aplica)
+@Composable
+private fun BleRunCard(vm: AppViewModel, savedLayout: String, onLayoutChange: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val hid by vm.bleState.collectAsStateWithLifecycle()
+    var layout by remember { mutableStateOf(runCatching { KbLayout.valueOf(savedLayout) }.getOrDefault(KbLayout.ES_LATAM)) }
+    var devicesShown by remember { mutableStateOf(false) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) devicesShown = true }
+    val unsupported = vm.bleUnsupportedChars(layout)
+
+    SectionCard(tr("Modo automático: el teléfono escribe por ti", "Automatic mode: the phone types for you")) {
+        Text(tr("El teléfono se conecta por Bluetooth como si fuera un teclado y escribe el comando del paso 2 en la PC: usted no toca el mouse ni el teclado de la computadora.",
+            "The phone connects over Bluetooth as a keyboard and types step 2's command on the PC: you never touch the computer's mouse or keyboard."), color = TextMuted, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(6.dp))
+        Text(tr("Requiere emparejar la PC una vez (Ajustes › Bluetooth del teléfono) y que la sesión de Windows esté abierta y desbloqueada.",
+            "Requires pairing the PC once (phone Settings › Bluetooth) and Windows already signed in and unlocked."), color = TextMuted, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(10.dp))
+        if (!vm.bleAvailable()) { Chip(tr("Este teléfono no tiene Bluetooth", "This phone has no Bluetooth"), Neutral); return@SectionCard }
+
+        Text(tr("Distribución de teclado de la PC", "PC keyboard layout"), style = MaterialTheme.typography.labelSmall, color = TextMuted)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            KbLayout.entries.forEach { k -> FilterChip(layout == k, { layout = k; onLayoutChange(k.name) }, { Text(k.label) }) }
+        }
+        if (unsupported.isNotEmpty()) Text(tr("Símbolos sin mapear en esta distribución: ${unsupported.joinToString()}. Pruebe otra o use el método manual.",
+            "Unmapped symbols in this layout: ${unsupported.joinToString()}. Try another or use the manual method."), color = Warn, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(10.dp))
+
+        when (hid.phase) {
+            HidPhase.IDLE, HidPhase.ERROR, HidPhase.UNAVAILABLE, HidPhase.DONE -> {
+                hid.message?.let { Text(it, color = if (hid.phase == HidPhase.ERROR) Bad else TextMuted, style = MaterialTheme.typography.bodySmall) }
+                if (!devicesShown) {
+                    Button({
+                        if (!vm.bleHasPermission() && android.os.Build.VERSION.SDK_INT >= 31) permissionLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                        else devicesShown = true
+                    }, Modifier.fillMaxWidth()) { Text(tr("Elegir PC emparejada", "Pick paired PC")) }
+                } else {
+                    val devices = vm.bleBondedDevices()
+                    if (devices.isEmpty()) {
+                        Text(tr("No hay ninguna PC emparejada todavía.", "No PC paired yet."), color = Warn, style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton({ ctx.startActivity(android.content.Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }, Modifier.fillMaxWidth()) { Text(tr("Emparejar una PC", "Pair a PC")) }
+                    } else devices.forEach { d ->
+                        OutlinedButton({ vm.bleConnect(d); vm.bleRunCommand(layout) }, Modifier.fillMaxWidth()) {
+                            Text(runCatching { d.name }.getOrNull() ?: d.address)
+                        }
+                    }
+                }
+            }
+            HidPhase.REGISTERING, HidPhase.WAITING_DEVICE, HidPhase.CONNECTING, HidPhase.CONNECTED, HidPhase.TYPING -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp))
+                    Text(hid.message ?: tr("Trabajando…", "Working…"), style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(vm::bleDisconnect) { Text(tr("Cancelar", "Cancel")) }
+            }
         }
     }
 }

@@ -11,6 +11,13 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
+    <!-- Modo automático opcional: el teléfono actúa como teclado Bluetooth (perfil HID) para
+         escribir el comando que ejecuta el agente, sin tocar el mouse/teclado de la PC.
+         Solo usa dispositivos ya emparejados por el técnico en Ajustes del sistema. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.usb.accessory" android:required="false" />
 
     <queries>

@@ -98,6 +98,33 @@ al navegador de la PC (`http://<IP>:8765/tests`) y envía comandos al agente:
 Las pruebas intensivas piden **autorización explícita** en el teléfono. Estados: PASS, FAIL, WARNING, NOT AVAILABLE, SKIPPED, RESTRICTED.
 El técnico siempre puede corregir el estado y añadir una nota.
 
+### Novedades 1.2
+
+- **Página extra "Qué reparar"** en el PDF: una quinta página con el PDF separado en dos roles —
+  *Recomendaciones* explica causas y evidencia para quien lea el reporte, y la nueva página es un
+  **checklist de taller** ordenado por urgencia (Urgente / Importante / Recomendado / Preventivo),
+  con casilla de verificación, una sola acción concreta por punto, pieza a reemplazar si aplica y
+  un tiempo estimado orientativo. En la app, la pestaña *Hallazgos* ahora tiene casillas para marcar
+  cada reparación como resuelta; el progreso se guarda y aparece reflejado en esa página del PDF.
+- **Modo automático (teclado Bluetooth, opcional)**: en *Conexión*, con Anclaje USB activo, el
+  teléfono puede presentarse ante la PC como un teclado Bluetooth (perfil HID de Android, sin root)
+  y escribir por sí mismo el comando que descarga y ejecuta el agente — el técnico no toca el mouse
+  ni el teclado de la PC. Requiere emparejar la PC una vez desde Ajustes del teléfono y que la
+  sesión de Windows esté abierta y desbloqueada; el aviso de permisos de Windows (UAC) sigue
+  apareciendo como siempre. Se puede elegir la distribución de teclado de la PC (US, Latinoamérica,
+  España); si algún símbolo no está mapeado para esa distribución, la app lo avisa antes de escribir.
+
+### Novedades 1.1
+
+- **Ficha por equipo.** Cada computadora se identifica por su número de serie (o el UUID de la placa si el fabricante dejó un
+  serie genérico). Al conectar un equipo ya atendido, DroidScan avisa: visitas anteriores, fecha, puntuación y cliente.
+  En *Historial › Equipos* cada ficha muestra la evolución del Health Score, notas del equipo y todas sus visitas.
+  Los reportes se guardan en `Documents/DroidScan/Reportes/<Fabricante_Modelo_Serie>/`.
+- **Velocidad de disco** (autorizada, administrador): lee ~1 GB en 12 zonas de cada disco interno sin caché y **sin escribir**,
+  y 200 lecturas aleatorias de 4 KB. Referencias mínimas: NVMe 800 MB/s, SSD SATA 250 MB/s, HDD 60 MB/s.
+- **Autonomía real de batería**: con el cargador desconectado mide 3 min el consumo (DischargeRate, capacidad restante o porcentaje),
+  estima la autonomía con carga completa, detecta caídas bruscas de carga o voltaje y verifica que vuelva a cargar.
+
 ## 4. Health Score
 
 Pesos: Almacenamiento 25 · CPU+refrigeración 20 · RAM 15 · SO 15 · Seguridad 10 · Batería 10 · Periféricos 5.

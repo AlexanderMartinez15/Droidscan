@@ -9,6 +9,8 @@ import com.droidscan.analysis.Analysis
 import com.droidscan.analysis.Analyzer
 import com.droidscan.data.*
 import com.droidscan.data.db.DiagnosisEntity
+import com.droidscan.data.db.EquipmentWithStats
+import com.droidscan.data.db.RepairStatusEntity
 import com.droidscan.data.db.TestResultEntity
 import com.droidscan.i18n.Lang
 import com.droidscan.report.ShareTarget
@@ -16,6 +18,11 @@ import com.droidscan.tests.PhysicalTests
 import com.droidscan.tests.TestDef
 import com.droidscan.tests.TestStatus
 import com.droidscan.transport.AgentInstaller
+import com.droidscan.transport.AgentServer
+import com.droidscan.transport.BleKeyboard
+import com.droidscan.transport.HidPhase
+import com.droidscan.transport.KbLayout
+import com.droidscan.transport.KeyboardLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
@@ -94,7 +101,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         def.webTest?.let { a.server.webTest.value = it
             if (!testsPageOpened) { a.server.send("open_tests"); testsPageOpened = true } }
         def.agentCmd?.let { cmd ->
-            val args = if (cmd == "charger_watch" || cmd == "cpu_stress") JSONObject().put("seconds", 30) else null
+            val args = when (cmd) { "charger_watch", "cpu_stress" -> JSONObject().put("seconds", 30); "battery_runtime" -> JSONObject().put("seconds", 180); else -> null }
             pending[a.server.send(cmd, args)] = def.id to baseline
         }
         setLive(def.id, LiveTest(running = def.agentCmd != null, message = def.how(lang)))
@@ -150,5 +157,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     @OptIn(ExperimentalCoroutinesApi::class)
     val history: StateFlow<List<DiagnosisEntity>> = query.flatMapLatest { repo.observeAll(it) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     fun delete(id: String) = viewModelScope.launch { repo.delete(id) }
+
+    // --------------------------------------------------------------- fichas de equipo
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val equipment: StateFlow<List<EquipmentWithStats>> = query.flatMapLatest { repo.observeEquipment(it) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    fun observeEquipmentOne(key: String) = repo.observeEquipmentOne(key)
+    fun observeVisits(key: String) = repo.observeVisits(key)
+    fun updateEquipmentNotes(key: String, notes: String) = viewModelScope.launch { repo.updateEquipmentNotes(key, notes) }
+    suspend fun returnInfo(id: String): ReturnInfo? = withContext(Dispatchers.IO) { repo.returnInfo(id) }
     suspend fun loadOnce(id: String): Loaded? = withContext(Dispatchers.Default) { repo.load(id)?.let { (e, d, an) -> Loaded(e, d, an, repo.tests(id)) } }
+
+    // --------------------------------------------------------------- qué reparar
+    fun observeRepairs(id: String) = repo.observeRepairs(id)
+    fun setRepair(id: String, findingKey: String, done: Boolean) = viewModelScope.launch { repo.setRepair(id, findingKey, done) }
+
+    // --------------------------------------------------------------- modo automático (teclado Bluetooth)
+    val ble = a.bleKeyboard
+    val bleState = ble.state
+    fun bleAvailable() = ble.available()
+    fun bleHasPermission() = ble.hasPermission()
+    fun bleBondedDevices() = ble.bondedDevices()
+    fun bleConnect(device: android.bluetooth.BluetoothDevice) = ble.connect(device)
+    fun bleDisconnect() = ble.disconnect()
+
+    /** Comando que abre PowerShell oculto, descarga el agente desde el propio teléfono por el cable y lo ejecuta. */
+    fun buildAgentCommand(): String? {
+        val ip = usb.value.tetherIp ?: return null
+        return "powershell -w hidden -c iwr http://$ip:${AgentServer.PORT}/agent/DroidScan.cmd -o \$env:TEMP\\ds.cmd;saps \$env:TEMP\\ds.cmd"
+    }
+    fun bleUnsupportedChars(layout: KbLayout): List<Char> = buildAgentCommand()?.let { KeyboardLayout.unsupportedChars(layout, it) } ?: emptyList()
+
+    fun bleRunCommand(layout: KbLayout) = viewModelScope.launch {
+        val cmd = buildAgentCommand() ?: run { _toast.tryEmit(lang.t("Active el Anclaje USB primero", "Turn on USB tethering first")); return@launch }
+        ble.typeRunCommand(cmd, layout) { }
+    }
 }

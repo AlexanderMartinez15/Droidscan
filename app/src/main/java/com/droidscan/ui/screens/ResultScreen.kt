@@ -22,7 +22,7 @@ import com.droidscan.ui.components.*
 import com.droidscan.ui.theme.*
 
 @Composable
-fun ResultScreen(vm: AppViewModel, id: String, onTests: () -> Unit) {
+fun ResultScreen(vm: AppViewModel, id: String, onTests: () -> Unit, onEquipment: (String) -> Unit = {}) {
     val loaded by remember(id) { vm.observeLoaded(id) }.collectAsState(initial = null)
     val alive by vm.agentAlive.collectAsStateWithLifecycle()
     val session by vm.agentSession.collectAsStateWithLifecycle()
@@ -36,10 +36,10 @@ fun ResultScreen(vm: AppViewModel, id: String, onTests: () -> Unit) {
         ScrollableTabRow(tab, edgePadding = 12.dp, containerColor = Bg) { tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }) } }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (tab) {
-                0 -> summaryTab(x, vm, alive && session == id, onTests)
+                0 -> summaryTab(x, vm, alive && session == id, onTests, onEquipment)
                 1 -> hardwareTab(x, l)
                 2 -> systemTab(x, l)
-                else -> findingsTab(x)
+                else -> findingsTab(x, vm)
             }
         }
         Surface(color = Surface1) {
@@ -65,7 +65,7 @@ fun ResultScreen(vm: AppViewModel, id: String, onTests: () -> Unit) {
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.summaryTab(x: Loaded, vm: AppViewModel, linked: Boolean, onTests: () -> Unit) {
+private fun androidx.compose.foundation.lazy.LazyListScope.summaryTab(x: Loaded, vm: AppViewModel, linked: Boolean, onTests: () -> Unit, onEquipment: (String) -> Unit) {
     item {
         val l = LocalLang.current; val a = x.analysis; val i = x.diag.identity
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -99,6 +99,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.summaryTab(x: Loaded,
             Button(onTests, Modifier.weight(1f)) { Text(tr("Pruebas físicas", "Physical tests")) }
             OutlinedButton(vm::rescan, Modifier.weight(1f), enabled = linked) { Text(tr("Re-escanear", "Rescan")) }
         }
+        if (x.entity.equipmentKey.isNotBlank()) OutlinedButton({ onEquipment(x.entity.equipmentKey) }, Modifier.fillMaxWidth()) { Text(tr("Ficha del equipo", "Computer record")) }
         if (linked) TextButton(vm::finishAgent, Modifier.fillMaxWidth()) { Text(tr("Finalizar agente en la PC", "Close agent on the PC")) }
     }
     item { MetaEditor(x, vm) }
@@ -181,12 +182,28 @@ private fun androidx.compose.foundation.lazy.LazyListScope.systemTab(x: Loaded, 
             a.gatewayReachable?.let { if (it) "${a.latencyMs} ms" else l.t("gateway sin respuesta", "gateway unreachable") }).joinToString(" · ")) } } }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.findingsTab(x: Loaded) {
+private fun androidx.compose.foundation.lazy.LazyListScope.findingsTab(x: Loaded, vm: AppViewModel) {
+    val repairs by vm.observeRepairs(x.entity.id).collectAsState(initial = emptyList())
+    val repairMap = repairs.associate { it.findingKey to it.done }
+    val actionable = x.analysis.findings.filter { it.severity != Severity.INFO }
     if (x.analysis.findings.isEmpty()) item { Text(LocalLangText("Sin problemas detectados con los datos disponibles.", "No issues detected with available data."), color = Good) }
-    x.analysis.findings.forEach { f -> item {
+    if (actionable.isNotEmpty()) item {
+        val done = actionable.count { repairMap[it.key] == true }
         SectionCard {
-            Row(verticalAlignment = Alignment.CenterVertically) { SeverityChip(f.severity); Spacer(Modifier.width(8.dp)); Text(f.cat.label(LocalLang.current), color = TextMuted, style = MaterialTheme.typography.labelSmall) }
-            Spacer(Modifier.height(6.dp)); Text(f.title, style = MaterialTheme.typography.titleSmall)
+            Text(tr("Qué reparar: $done de ${actionable.size} resueltos", "What to repair: $done of ${actionable.size} resolved"), style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(6.dp)); Bar(done / actionable.size.toFloat(), Good, Modifier.fillMaxWidth())
+            Text(tr("Marque cada punto al resolverlo; el PDF incluye una página de reparación con este progreso.", "Check each item as you fix it; the PDF includes a repair page with this progress."), color = TextMuted, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    x.analysis.findings.forEach { f -> item {
+        val isActionable = f.severity != Severity.INFO
+        val checked = repairMap[f.key] == true
+        SectionCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isActionable) Checkbox(checked, { vm.setRepair(x.entity.id, f.key, it) }, Modifier.size(32.dp))
+                SeverityChip(f.severity); Spacer(Modifier.width(8.dp)); Text(f.cat.label(LocalLang.current), color = TextMuted, style = MaterialTheme.typography.labelSmall)
+            }
+            Spacer(Modifier.height(6.dp)); Text(f.title, style = MaterialTheme.typography.titleSmall, color = if (checked) TextMuted else TextMain)
             if (f.causes.isNotBlank()) Text(tr("Causa posible: ", "Possible cause: ") + f.causes, color = TextMuted, style = MaterialTheme.typography.bodySmall)
             Text(tr("Acción: ", "Action: ") + f.action, style = MaterialTheme.typography.bodySmall)
             f.replace?.let { Text(tr("Reemplazo posible: ", "Possible replacement: ") + it, color = if (f.severity <= Severity.HIGH) Bad else Warn, style = MaterialTheme.typography.bodySmall) }

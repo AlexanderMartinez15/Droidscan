@@ -13,7 +13,7 @@ data class Identity(
     val isLaptop: Boolean, val boardMaker: String?, val boardProduct: String?, val biosVendor: String?, val biosVersion: String?,
     val biosDate: String?, val biosMode: String?, val osCaption: String?, val osVersion: String?, val osBuild: String?,
     val osDisplayVersion: String?, val architecture: String?, val installDate: String?, val lastBoot: String?, val uptimeHours: Double?,
-    val activationStatus: String?, val activationChannel: String?
+    val activationStatus: String?, val activationChannel: String?, val uuid: String? = null
 )
 
 data class Cpu(
@@ -110,7 +110,7 @@ object DiagnosisParser {
             id.str("manufacturer"), id.str("model"), id.str("serial"), id.str("computerName"), id.str("chassis"), id.bool("isLaptop") == true,
             mb.str("manufacturer"), mb.str("product"), bios.str("vendor"), bios.str("version"), bios.str("releaseDate"), bios.str("mode"),
             os.str("caption"), os.str("version"), os.str("build"), os.str("displayVersion"), os.str("architecture"), os.str("installDate"),
-            os.str("lastBoot"), os.dbl("uptimeHours"), act.str("status"), act.str("channel")
+            os.str("lastBoot"), os.dbl("uptimeHours"), act.str("status"), act.str("channel"), id.str("uuid")
         )
         val c = r.obj("cpu")
         val cpu = c?.let { Cpu(it.str("name"), it.int("cores"), it.int("threads"), it.int("maxClockMHz"), it.int("currentClockMHz"), it.dbl("loadAvg"),

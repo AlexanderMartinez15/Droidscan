@@ -20,6 +20,7 @@ class DroidScanApp : Application() {
     lateinit var usb: UsbLinkMonitor
     lateinit var installer: AgentInstaller
     lateinit var inbox: InboxWatcher
+    lateinit var bleKeyboard: BleKeyboard
 
     override fun onCreate() {
         super.onCreate()
@@ -29,8 +30,10 @@ class DroidScanApp : Application() {
         server = AgentServer(this, appScope)
         usb = UsbLinkMonitor(this, appScope)
         inbox = InboxWatcher(this, appScope, { settings.state.value.inboxTreeUri }) { repo.ingest(it, "MTP") }
+        bleKeyboard = BleKeyboard(this)
         server.start(); usb.start(); inbox.start()
         appScope.launch { server.diagnostics.collect { repo.ingest(it, "USB-Tethering") } }
+        appScope.launch(Dispatchers.IO) { runCatching { repo.backfillEquipment() } }
         appScope.launch(Dispatchers.IO) {
             if (settings.state.value.agentInstalledVersion != AgentInstaller.VERSION && installer.install(force = true))
                 settings.update { it.copy(agentInstalledVersion = AgentInstaller.VERSION) }

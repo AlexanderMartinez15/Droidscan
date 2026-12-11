@@ -20,7 +20,10 @@ enum class Rating { EXCELLENT, REGULAR, CRITICAL, INSUFFICIENT;
     fun label(l: Lang) = when (this) { EXCELLENT -> l.t("EXCELENTE", "EXCELLENT"); REGULAR -> l.t("REGULAR", "FAIR"); CRITICAL -> l.t("CRÍTICO", "CRITICAL"); INSUFFICIENT -> l.t("DATOS INSUFICIENTES", "INSUFFICIENT DATA") }
     companion object { fun of(score: Int?) = when { score == null -> INSUFFICIENT; score >= 80 -> EXCELLENT; score >= 60 -> REGULAR; else -> CRITICAL } }
 }
-data class Finding(val severity: Severity, val cat: Cat, val title: String, val causes: String, val action: String, val replace: String? = null)
+data class Finding(val severity: Severity, val cat: Cat, val title: String, val causes: String, val action: String, val replace: String? = null) {
+    /** Identificador estable del hallazgo dentro de un mismo diagnóstico, para la lista de "qué reparar". */
+    val key: String get() = "${cat.name}:${title}".hashCode().toUInt().toString(16)
+}
 data class CategoryScore(val cat: Cat, val score: Int?, val coverage: Double, val applicable: Boolean, val effectiveWeight: Double)
 data class Analysis(val categories: List<CategoryScore>, val score: Int?, val coverage: Int, val rating: Rating, val findings: List<Finding>) {
     val critical get() = findings.filter { it.severity == Severity.CRITICAL }
@@ -45,7 +48,7 @@ class Analyzer(private val l: Lang) {
         findings.clear()
         val t = tests.associate { it.testId to TestStatus.of(it.status) }
         val acc = Cat.entries.associateWith { Acc() }
-        storage(d, acc.getValue(Cat.STORAGE)); cpu(d, acc.getValue(Cat.CPU), t); ram(d, acc.getValue(Cat.RAM))
+        storage(d, acc.getValue(Cat.STORAGE), t); cpu(d, acc.getValue(Cat.CPU), t); ram(d, acc.getValue(Cat.RAM))
         os(d, acc.getValue(Cat.OS), t); security(d, acc.getValue(Cat.SECURITY)); battery(d, acc.getValue(Cat.BATTERY), t)
         peripherals(d, acc.getValue(Cat.PERIPHERALS), t)
 
@@ -66,7 +69,7 @@ class Analyzer(private val l: Lang) {
         return Analysis(cats, score, coverage, rating, findings.sortedBy { it.severity.ordinal }.toList())
     }
 
-    private fun storage(d: Diagnosis, a: Acc) {
+    private fun storage(d: Diagnosis, a: Acc, t: Map<String, TestStatus>) {
         if (d.disks.isEmpty()) { a.c(null); return }
         var worst = 100.0
         for (k in d.disks) {
@@ -113,6 +116,13 @@ class Analyzer(private val l: Lang) {
                 "Eventos 11/129/153: cable, puerto, controlador o firmware.", "Events 11/129/153: cable, port, controller or firmware.", "Revise cables/conector y actualice firmware y driver de almacenamiento.", "Check cables/connector and update storage firmware/driver.") }
             if (e.ntfs55 > 0) { worst -= 10; f(Severity.MEDIUM, Cat.STORAGE, "Corrupción del sistema de archivos NTFS", "NTFS file system corruption", "Apagados bruscos o sectores dañados.", "Unclean shutdowns or bad sectors.",
                 "Con autorización del cliente, ejecute chkdsk /scan (no incluido por ser una operación de escritura).", "With customer approval, run chkdsk /scan (not included because it writes).") }
+        }
+        when (t["disk_speed"]) {
+            TestStatus.FAIL -> { worst -= 25; f(Severity.HIGH, Cat.STORAGE, "Disco con rendimiento de lectura muy bajo", "Very low disk read performance",
+                "Velocidad muy por debajo de lo esperado para su tipo, o zonas con bloqueos: degradación o sectores débiles.", "Speed far below expected for its type, or stalling zones: degradation or weak sectors.",
+                "Respalde los datos y considere reemplazar la unidad.", "Back up data and consider replacing the drive.", "Unidad de almacenamiento", "Storage drive") }
+            TestStatus.WARNING -> worst -= 10
+            else -> {}
         }
         a.score = worst
     }
@@ -232,6 +242,10 @@ class Analyzer(private val l: Lang) {
                 "Capacidad actual ${b.fullMWh} mWh de ${b.designMWh} mWh de diseño${b.cycles?.let { ", $it ciclos" } ?: ""}.", "Current ${b.fullMWh} mWh of ${b.designMWh} mWh design${b.cycles?.let { ", $it cycles" } ?: ""}.",
                 "Recomiende reemplazo de la batería.", "Recommend battery replacement.", "Batería", "Battery") }
         b.cycles?.let { if (it > 1000) a.hit(10) }
+        if (t["battery_runtime"] == TestStatus.FAIL) { a.hit(30); f(Severity.HIGH, Cat.BATTERY, "Autonomía real insuficiente o caídas bruscas de carga", "Insufficient real runtime or sudden charge drops",
+            "Celdas degradadas o desequilibradas: el equipo puede apagarse con carga aparente.", "Degraded or unbalanced cells: the laptop may shut down with charge remaining.",
+            "Recomiende reemplazo de la batería.", "Recommend battery replacement.", "Batería", "Battery") }
+        else if (t["battery_runtime"] == TestStatus.WARNING) a.hit(10)
         if (t["charger"] == TestStatus.FAIL) { a.hit(30); f(Severity.HIGH, Cat.BATTERY, "El equipo no detecta el cargador", "The device does not detect the charger", "Cargador, cable, conector DC/USB-C o circuito de carga.", "Charger, cable, DC/USB-C jack or charging circuit.",
             "Pruebe con un cargador conocido; si persiste, revise el conector de carga.", "Test with a known-good charger; if it persists, inspect the charging port.", "Cargador o conector de carga", "Charger or charging port") }
     }
@@ -246,8 +260,7 @@ class Analyzer(private val l: Lang) {
         else if (dv != null) { a.hasData = true; a.score = 100.0 - errs.size * 15 }
         if (scored.isNotEmpty() && errs.isNotEmpty()) a.hit(errs.size * 5)
         ids.filter { t[it] == TestStatus.FAIL }.forEach { id -> val name = com.droidscan.tests.PhysicalTests.byId(id).name(l)
-            f(Severity.MEDIUM, Cat.PERIPHERALS, l.t("Falla en prueba física: $name", "Physical test failed: $name"), l.t("Verificado por el técnico.", "Verified by the technician."), l.t("Ver nota del técnico.", "See technician note."),
-                l.t("Revise o reemplace: $name", "Inspect or replace: $name"), l.t("Revise o reemplace: $name", "Inspect or replace: $name")) }
+            f(Severity.MEDIUM, Cat.PERIPHERALS, "Falla en prueba física: $name", "Physical test failed: $name", "Verificado por el técnico.", "Verified by the technician.", "Revise o reemplace: $name", "Inspect or replace: $name") }
         errs.forEach { e -> f(Severity.LOW, Cat.PERIPHERALS, "Periférico con error: ${e.name} (código ${e.errorCode})", "Peripheral with error: ${e.name} (code ${e.errorCode})", "Driver o dispositivo.", "Driver or device.", "Reinstale el controlador.", "Reinstall the driver.") }
         d.gpus.filter { (it.errorCode ?: 0) != 0 }.forEach { g -> a.hit(10); f(Severity.MEDIUM, Cat.PERIPHERALS, "GPU con error: ${g.name} (código ${g.errorCode})", "GPU error: ${g.name} (code ${g.errorCode})", "Driver dañado o falla de la tarjeta.", "Damaged driver or failing card.", "Reinstale el driver gráfico del fabricante.", "Reinstall the vendor graphics driver.") }
         d.gpus.forEach { g -> if ((g.temperatureC ?: 0.0) >= 90) f(Severity.HIGH, Cat.CPU, "GPU muy caliente: ${g.name} (${g.temperatureC} °C)", "GPU very hot: ${g.name} (${g.temperatureC} °C)", "Refrigeración insuficiente.", "Insufficient cooling.", "Limpieza y cambio de pasta térmica.", "Cleaning and thermal paste.") }

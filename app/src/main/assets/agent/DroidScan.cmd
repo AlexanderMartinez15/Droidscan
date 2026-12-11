@@ -6,7 +6,7 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]
 exit /b %errorlevel%
 #PS_START#
 # =====================================================================================
-#  DroidScan Agent 1.0.0  -  Agente portátil de diagnóstico de solo lectura para Windows 10/11
+#  DroidScan Agent 1.1.0  -  Agente portátil de diagnóstico de solo lectura para Windows 10/11
 #  - No instala nada, no crea servicios, no modifica el registro ni la configuración.
 #  - ExecutionPolicy Bypass se aplica solo a este proceso (no es permanente).
 #  - Archivos temporales: %TEMP%\DroidScan_*  (se eliminan al terminar).
@@ -16,7 +16,7 @@ exit /b %errorlevel%
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
-$AgentVersion = '1.0.0'
+$AgentVersion = '1.1.0'
 $Port = 8765
 $Started = Get-Date
 
@@ -648,6 +648,120 @@ function Invoke-CpuStress([int]$seconds) {
         perfPercentMin = $(if ($perf.Count) { ($perf | Measure-Object -Minimum).Minimum }); perfPercentAvg = $(if ($perf.Count) { [int]($perf | Measure-Object -Average).Average })
         tempStartC = $t0; tempMaxC = $(if ($temps.Count) { ($temps | Measure-Object -Maximum).Maximum }); wheaDuringTest = $whea }
 }
+
+# ---------- Prueba de lectura de disco: SOLO LECTURA, sin caché (FILE_FLAG_NO_BUFFERING) ----------
+$DsDiskSrc = @"
+using System; using System.Runtime.InteropServices; using System.Diagnostics; using System.Globalization; using System.Text;
+public static class DsDisk {
+  [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern IntPtr CreateFile(string n, uint a, uint s, IntPtr sa, uint d, uint f, IntPtr t);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool ReadFile(IntPtr h, IntPtr b, uint n, out uint r, IntPtr o);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool SetFilePointerEx(IntPtr h, long d, out long np, uint m);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] static extern IntPtr VirtualAlloc(IntPtr a, UIntPtr s, uint t, uint p);
+  [DllImport("kernel32.dll")] static extern bool VirtualFree(IntPtr a, UIntPtr s, uint t);
+  public static string Run(int disk, long size, int zones, int mbPerZone, int randomReads) {
+    IntPtr h = CreateFile("\\\\.\\PhysicalDrive" + disk, 0x80000000, 3, IntPtr.Zero, 3, 0x20000000, IntPtr.Zero);
+    if (h == new IntPtr(-1)) return "ERR:" + Marshal.GetLastWin32Error();
+    const int CH = 1 << 20; IntPtr buf = VirtualAlloc(IntPtr.Zero, (UIntPtr)CH, 0x3000, 0x04);
+    CultureInfo ci = CultureInfo.InvariantCulture; StringBuilder sb = new StringBuilder(); Stopwatch sw = new Stopwatch(); uint rd; long np;
+    try {
+      long usable = (size / CH - mbPerZone - 2) * (long)CH; if (usable < 0) usable = 0;
+      for (int z = 0; z < zones; z++) {
+        long off = zones > 1 ? (usable / (zones - 1)) * z : 0; off -= off % CH;
+        if (!SetFilePointerEx(h, off, out np, 0)) { sb.Append("-1;"); continue; }
+        long bytes = 0; sw.Reset(); sw.Start();
+        for (int i = 0; i < mbPerZone; i++) { if (!ReadFile(h, buf, (uint)CH, out rd, IntPtr.Zero) || rd == 0) break; bytes += rd; }
+        sw.Stop();
+        sb.Append((bytes / 1048576.0 / Math.Max(sw.Elapsed.TotalSeconds, 1e-6)).ToString("F1", ci)).Append(';');
+      }
+      sb.Append('|');
+      Random rnd = new Random(7); long blocks = size / 4096 - 2; double tot = 0, max = 0; int ok = 0;
+      for (int i = 0; i < randomReads && blocks > 0; i++) {
+        long off = (long)(rnd.NextDouble() * blocks) * 4096;
+        sw.Reset(); sw.Start();
+        if (SetFilePointerEx(h, off, out np, 0) && ReadFile(h, buf, 4096, out rd, IntPtr.Zero)) { sw.Stop(); double ms = sw.Elapsed.TotalMilliseconds; tot += ms; if (ms > max) max = ms; ok++; }
+      }
+      sb.Append((ok > 0 ? tot / ok : -1).ToString("F2", ci)).Append(';').Append(max.ToString("F1", ci));
+    } finally { VirtualFree(buf, UIntPtr.Zero, 0x8000); CloseHandle(h); }
+    return sb.ToString();
+  }
+}
+"@
+function Invoke-DiskRead {
+    if (-not $IsAdmin) { return [ordered]@{ restricted = $true; disks = @() } }
+    if (-not ('DsDisk' -as [type])) { Add-Type -TypeDefinition $DsDiskSrc -Language CSharp }
+    $out = @()
+    foreach ($pd in @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Where-Object { "$($_.BusType)" -notin 'USB', 'SD', 'MMC' })) {
+        $n = [int]$pd.DeviceId
+        $wd = Get-CimInstance Win32_DiskDrive -Filter "Index=$n" -ErrorAction SilentlyContinue | Select-Object -First 1
+        $size = [int64]$pd.Size; if ($wd -and $wd.Size) { $size = [math]::Min($size, [int64]$wd.Size) }
+        $media = "$($pd.MediaType)"; if ("$($pd.BusType)" -eq 'NVMe') { $media = 'SSD' }
+        $item = [ordered]@{ number = $n; model = $pd.FriendlyName; mediaType = $media; busType = "$($pd.BusType)"; zonesMBs = @(); avgMBs = $null; minMBs = $null; latencyAvgMs = $null; latencyMaxMs = $null; error = $null }
+        Write-Host "    Leyendo disco $n ($($pd.FriendlyName))..." -ForegroundColor Yellow
+        $mb = 64; if ($media -eq 'HDD') { $mb = 48 }
+        $r = [DsDisk]::Run($n, $size, 12, $mb, 200)
+        if ($r.StartsWith('ERR:')) { $item.error = "Win32 error $($r.Substring(4))" } else {
+            $parts = $r.Split('|'); $z = @($parts[0].Split(';') | Where-Object { $_ -ne '' } | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) } | Where-Object { $_ -ge 0 })
+            $lat = $parts[1].Split(';')
+            $item.zonesMBs = $z
+            if ($z.Count) { $item.avgMBs = [math]::Round(($z | Measure-Object -Average).Average, 1); $item.minMBs = ($z | Measure-Object -Minimum).Minimum }
+            $item.latencyAvgMs = [double]::Parse($lat[0], [Globalization.CultureInfo]::InvariantCulture); $item.latencyMaxMs = [double]::Parse($lat[1], [Globalization.CultureInfo]::InvariantCulture)
+        }
+        $out += $item
+    }
+    return [ordered]@{ restricted = $false; disks = $out }
+}
+
+# ---------- Autonomía real de batería ----------
+function Get-BatSample {
+    $bs = Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus -ErrorAction SilentlyContinue | Select-Object -First 1
+    $b = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $b) { return $null }
+    $ac = $null; if ($bs) { $ac = [bool]$bs.PowerOnline } else { $ac = @(2, 6, 7, 8, 9) -contains [int]$b.BatteryStatus }
+    [ordered]@{ t = Get-Date; pct = [int]$b.EstimatedChargeRemaining; ac = $ac
+        rate = $(if ($bs -and $bs.DischargeRate -gt 0) { [int]$bs.DischargeRate }); cap = $(if ($bs -and $bs.RemainingCapacity -gt 0) { [int]$bs.RemainingCapacity })
+        mv = $(if ($bs -and $bs.Voltage -gt 0) { [int]$bs.Voltage }); charge = $(if ($bs -and $bs.ChargeRate -gt 0) { [int]$bs.ChargeRate }) }
+}
+function Invoke-BatteryRuntime([int]$seconds) {
+    $s0 = Get-BatSample
+    if (-not $s0) { return [ordered]@{ batteryPresent = $false } }
+    Write-Host '    DESCONECTE EL CARGADOR ahora (espera hasta 45 s)...' -ForegroundColor Yellow
+    for ($i = 0; $i -lt 45 -and $s0.ac; $i++) { Start-Sleep -Seconds 1; $s0 = Get-BatSample }
+    if ($s0.ac) { return [ordered]@{ batteryPresent = $true; unplugged = $false } }
+    $full = $null; $fc = Get-CimInstance -Namespace root\wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1; if ($fc) { $full = [int]$fc.FullChargedCapacity }
+    Write-Host "    Midiendo consumo durante $seconds s (no use el equipo)..." -ForegroundColor Yellow
+    $samples = @($s0); $drops = 0; $minMv = $s0.mv; $interrupted = $false
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) {
+        Start-Sleep -Seconds 5
+        $s = Get-BatSample; if (-not $s) { break }
+        if ($s.ac) { $interrupted = $true; break }
+        $prev = $samples[-1]
+        if (($prev.pct - $s.pct) -ge 5) { $drops++ }
+        if ($prev.mv -and $s.mv -and ($s.mv -lt $prev.mv * 0.9)) { $drops++ }
+        if ($s.mv -and (-not $minMv -or $s.mv -lt $minMv)) { $minMv = $s.mv }
+        $samples += $s
+    }
+    $last = $samples[-1]; $secs = ($last.t - $s0.t).TotalSeconds
+    $rates = @($samples | Where-Object { $_.rate } | ForEach-Object { $_.rate })
+    $avg = $null; $method = 'DischargeRate'
+    if ($rates.Count) { $avg = ($rates | Measure-Object -Average).Average }
+    elseif ($s0.cap -and $last.cap -and $secs -gt 30 -and $s0.cap -gt $last.cap) { $avg = ($s0.cap - $last.cap) * 3600 / $secs; $method = 'RemainingCapacity' }
+    $estNow = $null; $estFull = $null
+    if ($avg -and $avg -gt 0) {
+        if ($last.cap) { $estNow = $last.cap / $avg * 60 }
+        if ($full) { $estFull = $full / $avg * 60 }
+    } elseif ($secs -gt 30 -and $s0.pct -gt $last.pct) {
+        $pctPerMin = ($s0.pct - $last.pct) / ($secs / 60); $estFull = 100 / $pctPerMin; $estNow = $last.pct / $pctPerMin; $method = 'Percent'
+    }
+    Write-Host '    VUELVA A CONECTAR EL CARGADOR (espera hasta 45 s)...' -ForegroundColor Yellow
+    $re = $false; $chargeRate = $null
+    for ($i = 0; $i -lt 45; $i++) { Start-Sleep -Seconds 1; $s = Get-BatSample; if ($s -and $s.ac) { $re = $true; Start-Sleep -Seconds 4; $s = Get-BatSample; $chargeRate = $s.charge; break } }
+    [ordered]@{ batteryPresent = $true; unplugged = $true; interrupted = $interrupted; seconds = [int]$secs; method = $method
+        avgDischargeMw = $(if ($avg) { [int]$avg }); startPct = $s0.pct; endPct = $last.pct; remainingMWh = $last.cap; fullChargeMWh = $full
+        estRuntimeMin = $(if ($estNow) { [math]::Round($estNow, 0) }); estFullRuntimeMin = $(if ($estFull) { [math]::Round($estFull, 0) })
+        suddenDrops = $drops; minVoltageMv = $minMv; chargeReconnected = $re; chargeRateMw = $chargeRate }
+}
 function Invoke-AgentCommand($c, [string]$base, [string]$sessionId) {
     $r = [ordered]@{ requestId = $c.requestId; cmd = $c.cmd; ok = $true; message = $null; data = $null }
     Write-Host ("  [teléfono] comando: " + $c.cmd) -ForegroundColor Magenta
@@ -693,6 +807,11 @@ function Invoke-AgentCommand($c, [string]$base, [string]$sessionId) {
                 if ($txt -match 'did not find any integrity violations|no encontr\S* ninguna infracci') { $viol = $false } elseif ($txt -match 'found integrity violations|encontr\S* infracciones') { $viol = $true }
                 $r.data = [ordered]@{ exitCode = $p.ExitCode; violationsFound = $viol; tail = (($txt -split "`r?`n" | Where-Object { $_.Trim() }) | Select-Object -Last 4) -join ' ' }
             }
+            'disk_read' {
+                $r.data = Invoke-DiskRead
+                if ($r.data.restricted) { $r.ok = $false; $r.message = 'RESTRICTED: requiere administrador' }
+            }
+            'battery_runtime' { $sec = 180; if ($c.args -and $c.args.seconds) { $sec = [int]$c.args.seconds }; $r.data = Invoke-BatteryRuntime $sec }
             'rescan' { $d = Invoke-Collection $sessionId; [void](Http 'POST' "$base/api/diagnostic" ($d | ConvertTo-Json -Depth 10 -Compress) 30000); $r.message = 'Diagnóstico actualizado' }
             'finish' { $r.message = 'Agente finalizado' }
             default { $r.ok = $false; $r.message = "Comando desconocido: $($c.cmd)" }

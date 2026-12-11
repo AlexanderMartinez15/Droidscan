@@ -36,6 +36,12 @@ object PhysicalTests {
         TestDef("bluetooth", "Bluetooth", "Bluetooth", "Se verifica el radio Bluetooth y su servicio.", "The Bluetooth radio and service are checked.", agentCmd = "bluetooth_status"),
         TestDef("fans", "Ventiladores", "Fans", "Se leen RPM si el hardware las expone. Escuche ruido o vibración anormal.", "RPM are read if exposed by hardware. Listen for abnormal noise or vibration.", agentCmd = "fans_info"),
         TestDef("charger", "Cargador", "Charger", "Durante 30 s desconecte y vuelva a conectar el cargador.", "Within 30 s unplug and reconnect the charger.", agentCmd = "charger_watch"),
+        TestDef("disk_speed", "Velocidad de disco", "Disk speed",
+            "Lee ~1 GB repartido por cada disco (no escribe nada) y mide MB/s por zona y tiempo de acceso. Requiere administrador. 1–3 min.",
+            "Reads ~1 GB spread over each disk (writes nothing), measuring MB/s per zone and access time. Requires admin. 1–3 min.", agentCmd = "disk_read", intensive = true),
+        TestDef("battery_runtime", "Autonomía real de batería", "Real battery runtime",
+            "Desconecte el cargador. Durante 3 min se mide el consumo y la caída de carga; al final vuelva a conectarlo para verificar que carga.",
+            "Unplug the charger. Consumption and charge drop are measured for 3 min; reconnect it at the end to verify charging.", agentCmd = "battery_runtime"),
         TestDef("cpu_stress", "Estrés de CPU (30 s)", "CPU stress (30 s)", "Carga intensiva en todos los hilos; mide rendimiento, temperatura y estrangulamiento.", "Heavy load on all threads; measures throughput, temperature and throttling.", agentCmd = "cpu_stress", intensive = true),
         TestDef("sfc", "Verificación SFC", "SFC verification", "Ejecuta sfc /verifyonly (no repara). Tarda 10–20 min y escribe en el registro CBS.", "Runs sfc /verifyonly (no repair). Takes 10–20 min and writes to the CBS log.", agentCmd = "sfc_verify", intensive = true)
     )
@@ -45,7 +51,7 @@ object PhysicalTests {
     fun notApplicable(id: String, d: Diagnosis?): Boolean {
         d ?: return false
         return when (id) {
-            "charger" -> !d.hasBattery
+            "charger", "battery_runtime" -> !d.hasBattery
             "touch" -> d.devices?.touch == false
             "webcam" -> d.devices != null && d.devices.cameras.isEmpty()
             "bluetooth" -> d.devices != null && d.devices.bluetooth.isEmpty()
@@ -105,6 +111,36 @@ object PhysicalTests {
                 if (baseline == null) null to "Baseline: ${ids.size} devices"
                 else { val new = ids.filter { it.optString("id") !in baseline }
                     if (new.isNotEmpty()) TestStatus.PASS to "New: " + new.joinToString { it.optString("name") } else null to "No new device detected" }
+            }
+            "disk_speed" -> {
+                val arr = data.optJSONArray("disks"); val ds = (0 until (arr?.length() ?: 0)).map { arr!!.getJSONObject(it) }
+                if (ds.isEmpty()) return null to (message ?: "No disks")
+                var worst: TestStatus = TestStatus.PASS
+                val txt = ds.joinToString(" | ") { d ->
+                    if (d.has("error") && !d.isNull("error")) { worst = TestStatus.WARNING; "${d.optString("model")}: ${d.optString("error")}" } else {
+                        val avg = d.optDouble("avgMBs"); val min = d.optDouble("minMBs"); val lat = d.optDouble("latencyAvgMs")
+                        val type = d.optString("mediaType"); val bus = d.optString("busType")
+                        val expected = when { bus == "NVMe" -> 800.0; type == "SSD" -> 250.0; else -> 60.0 }
+                        val latLimit = if (type == "HDD") 30.0 else 2.0
+                        val st = when { avg < expected * 0.5 || (type == "HDD" && min < 10) -> TestStatus.FAIL
+                            avg < expected || min < avg * 0.3 || lat > latLimit -> TestStatus.WARNING; else -> TestStatus.PASS }
+                        val rank = { x: TestStatus -> when (x) { TestStatus.FAIL -> 2; TestStatus.WARNING -> 1; else -> 0 } }
+                        if (rank(st) > rank(worst)) worst = st
+                        "${d.optString("model")}: ${"%.0f".format(avg)} MB/s (min ${"%.0f".format(min)}), ${"%.2f".format(lat)} ms"
+                    }
+                }
+                worst to txt
+            }
+            "battery_runtime" -> when {
+                !data.optBoolean("batteryPresent", true) -> TestStatus.NOT_AVAILABLE to "No battery"
+                !data.optBoolean("unplugged", false) -> TestStatus.WARNING to "Charger was not unplugged"
+                else -> {
+                    val full = data.optDouble("estFullRuntimeMin", -1.0); val drops = data.optInt("suddenDrops")
+                    val txt = "≈ ${if (full > 0) "%.0f".format(full) else "?"} min (100 %), ${data.optDouble("avgDischargeMw", 0.0).toInt()} mW, " +
+                        "${data.optInt("startPct")}→${data.optInt("endPct")} %" + (if (drops > 0) ", $drops sudden drop(s)" else "") +
+                        (if (data.optBoolean("chargeReconnected")) ", charging OK" else ", charging not verified")
+                    when { drops > 0 || (full in 0.0..30.0) -> TestStatus.FAIL to txt; full in 30.0..90.0 || !data.optBoolean("chargeReconnected") -> TestStatus.WARNING to txt; else -> TestStatus.PASS to txt }
+                }
             }
             "webcam" -> if ((data.optJSONArray("cameras")?.length() ?: 0) == 0) TestStatus.NOT_AVAILABLE to "No camera" else null to ""
             "microphone" -> if ((data.optJSONArray("inputs")?.length() ?: 0) == 0) TestStatus.WARNING to "No input endpoint" else null to (message ?: "")

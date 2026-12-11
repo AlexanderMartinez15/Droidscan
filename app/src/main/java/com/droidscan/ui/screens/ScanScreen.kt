@@ -19,16 +19,28 @@ import kotlinx.coroutines.delay
 
 /** Muestra el análisis del diagnóstico recibido: cada categoría se revela con su puntuación real. */
 @Composable
-fun ScanScreen(vm: AppViewModel, id: String, onResult: () -> Unit, onTests: () -> Unit) {
+fun ScanScreen(vm: AppViewModel, id: String, onResult: () -> Unit, onTests: () -> Unit, onEquipment: (String) -> Unit = {}) {
     val l = LocalLang.current
     val loaded by remember(id) { vm.observeLoaded(id) }.collectAsState(initial = null)
     var revealed by remember { mutableIntStateOf(0) }
+    var back by remember { mutableStateOf<com.droidscan.data.ReturnInfo?>(null) }
+    LaunchedEffect(id) { back = vm.returnInfo(id) }
     LaunchedEffect(loaded != null) { if (loaded != null) while (revealed < 7) { delay(260); revealed++ } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         val x = loaded
         if (x == null) { ScanPulse(200.dp, Action, tr("Procesando…", "Processing…")); return@Column }
         Text(listOfNotNull(x.diag.identity.manufacturer, x.diag.identity.model).joinToString(" "), style = MaterialTheme.typography.titleLarge)
         Text(tr("Recibido por ${x.entity.transport} · ${x.diag.durationSec ?: "?"} s de recopilación", "Received via ${x.entity.transport} · ${x.diag.durationSec ?: "?"} s collection"), color = TextMuted)
+        back?.let { r ->
+            Spacer(Modifier.height(12.dp))
+            SectionCard(tr("Este equipo ya estuvo aquí", "This computer has been here before")) {
+                Text(tr("${r.previousVisits} visita(s) anterior(es). Última: ", "${r.previousVisits} previous visit(s). Last: ") +
+                    java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(r.lastDate)) +
+                    (r.lastScore?.let { " · $it/100" } ?: "") + (r.lastClient.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") +
+                    (r.lastOrder.takeIf { it.isNotBlank() }?.let { " · #$it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+                TextButton({ onEquipment(r.equipmentKey) }) { Text(tr("Ver ficha del equipo", "Open computer record")) }
+            }
+        }
         Spacer(Modifier.height(16.dp))
         if (revealed < 7) ScanPulse(160.dp, Action, x.analysis.categories.getOrNull(revealed)?.cat?.label(l) ?: "")
         else ScoreRing(x.analysis.score)

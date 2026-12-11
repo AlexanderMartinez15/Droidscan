@@ -11,7 +11,7 @@ import android.provider.MediaStore
  */
 class AgentInstaller(private val ctx: Context) {
     companion object {
-        const val VERSION = "1.0.0"
+        const val VERSION = "1.1.0"
         const val AGENT_DIR = "Documents/DroidScan/Agent/"
         const val INBOX_DIR = "Documents/DroidScan/Inbox/"
         const val REPORT_DIR = "Documents/DroidScan/Reportes/"
@@ -49,10 +49,10 @@ class AgentInstaller(private val ctx: Context) {
     }
 
     /** Guarda un reporte en Documents/DroidScan/Reportes/ y devuelve su Uri (compartible con permiso temporal). */
-    fun saveReport(name: String, mime: String, bytes: ByteArray): Uri? {
+    fun saveReport(name: String, mime: String, bytes: ByteArray, subFolder: String? = null): Uri? {
         val v = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name); put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, REPORT_DIR); put(MediaStore.MediaColumns.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, REPORT_DIR + (subFolder?.let { "$it/" } ?: "")); put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = ctx.contentResolver.insert(files, v) ?: return null
         ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }

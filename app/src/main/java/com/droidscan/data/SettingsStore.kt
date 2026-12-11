@@ -14,7 +14,8 @@ data class AppSettings(
     val autoPdf: Boolean = true,
     val inboxTreeUri: String? = null,
     val agentInstalledVersion: String? = null,
-    val hasLogo: Boolean = false
+    val hasLogo: Boolean = false,
+    val bleLayout: String = "ES_LATAM"
 )
 
 class SettingsStore(private val ctx: Context) {
@@ -26,12 +27,12 @@ class SettingsStore(private val ctx: Context) {
     private fun load() = AppSettings(
         p.getString("business", "") ?: "", p.getString("contact", "") ?: "", p.getString("tech", "") ?: "",
         p.getString("lang", "system") ?: "system", p.getBoolean("autoPdf", true), p.getString("inbox", null),
-        p.getString("agentVer", null), File(ctx.filesDir, "business_logo.png").exists()
+        p.getString("agentVer", null), File(ctx.filesDir, "business_logo.png").exists(), p.getString("bleLayout", "ES_LATAM") ?: "ES_LATAM"
     )
 
     fun update(block: (AppSettings) -> AppSettings) {
         val n = block(_state.value)
-        p.edit().putString("business", n.businessName).putString("contact", n.businessContact).putString("tech", n.technicianName)
+        p.edit().putString("business", n.businessName).putString("contact", n.businessContact).putString("tech", n.technicianName).putString("bleLayout", n.bleLayout)
             .putString("lang", n.language).putBoolean("autoPdf", n.autoPdf).putString("inbox", n.inboxTreeUri)
             .putString("agentVer", n.agentInstalledVersion).apply()
         _state.value = n.copy(hasLogo = logoFile.exists())

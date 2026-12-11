@@ -24,27 +24,27 @@ enum class ShareTarget(val pkgs: List<String>) { WHATSAPP(listOf("com.whatsapp",
 
 class ExportManager(private val ctx: Context, private val installer: AgentInstaller, private val logoFile: File) {
 
-    private fun baseName(e: DiagnosisEntity): String {
-        val tag = (e.serial.ifBlank { e.model }.ifBlank { "PC" }).replace(Regex("[^A-Za-z0-9_-]"), "_").take(30)
-        return "DroidScan_${tag}_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}"
-    }
+    /** Cada equipo tiene su carpeta: Documents/DroidScan/Reportes/<Fabricante_Modelo_Serie>/ */
+    private fun folder(e: DiagnosisEntity) = com.droidscan.data.EquipmentKey.folderName(e.manufacturer, e.model, e.serial, e.equipmentKey)
+    private fun baseName(e: DiagnosisEntity): String =
+        "${SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())}_DroidScan_${e.id.takeLast(4)}"
 
-    fun pdf(e: DiagnosisEntity, d: Diagnosis, a: Analysis, tests: List<TestResultEntity>, settings: AppSettings, lang: Lang): Uri? {
+    fun pdf(e: DiagnosisEntity, d: Diagnosis, a: Analysis, tests: List<TestResultEntity>, settings: AppSettings, lang: Lang, repairs: Map<String, Boolean> = emptyMap()): Uri? {
         val logo = if (logoFile.exists()) BitmapFactory.decodeFile(logoFile.absolutePath) else null
-        val bytes = PdfReportGenerator(lang, settings, logo).build(e, d, a, tests)
-        return installer.saveReport("${baseName(e)}.pdf", "application/pdf", bytes)
+        val bytes = PdfReportGenerator(lang, settings, logo).build(e, d, a, tests, repairs)
+        return installer.saveReport("${baseName(e)}.pdf", "application/pdf", bytes, folder(e))
     }
 
-    fun json(e: DiagnosisEntity, a: Analysis, tests: List<TestResultEntity>): Uri? {
+    fun json(e: DiagnosisEntity, a: Analysis, tests: List<TestResultEntity>, repairs: Map<String, Boolean> = emptyMap()): Uri? {
         val o = JSONObject()
             .put("id", e.id).put("createdAt", e.createdAt).put("client", e.clientName).put("technician", e.technicianName)
             .put("order", e.orderNumber).put("observations", e.observations).put("transport", e.transport)
             .put("healthScore", a.score ?: JSONObject.NULL).put("coverage", a.coverage).put("rating", a.rating.name)
             .put("categories", JSONArray(a.categories.map { JSONObject().put("category", it.cat.name).put("score", it.score ?: JSONObject.NULL).put("coverage", it.coverage).put("applicable", it.applicable).put("weight", it.effectiveWeight) }))
-            .put("findings", JSONArray(a.findings.map { JSONObject().put("severity", it.severity.name).put("category", it.cat.name).put("title", it.title).put("causes", it.causes).put("action", it.action).put("replace", it.replace ?: JSONObject.NULL) }))
+            .put("findings", JSONArray(a.findings.map { JSONObject().put("severity", it.severity.name).put("category", it.cat.name).put("title", it.title).put("causes", it.causes).put("action", it.action).put("replace", it.replace ?: JSONObject.NULL).put("repaired", repairs[it.key] ?: JSONObject.NULL) }))
             .put("physicalTests", JSONArray(tests.map { JSONObject().put("test", it.testId).put("status", it.status).put("note", it.note).put("metrics", runCatching { JSONObject(it.metrics) }.getOrDefault(JSONObject())) }))
             .put("agentPayload", JSONObject(e.rawJson))
-        return installer.saveReport("${baseName(e)}.json", "application/json", o.toString(2).toByteArray())
+        return installer.saveReport("${baseName(e)}.json", "application/json", o.toString(2).toByteArray(), folder(e))
     }
 
     fun csv(e: DiagnosisEntity, d: Diagnosis, a: Analysis, tests: List<TestResultEntity>, lang: Lang): Uri? {
@@ -64,7 +64,7 @@ class ExportManager(private val ctx: Context, private val installer: AgentInstal
         d.battery?.takeIf { it.present }?.let { row("battery", "degradationPercent", it.degradationPercent); row("battery", "cycles", it.cycles); row("battery", "designMWh", it.designMWh); row("battery", "fullMWh", it.fullMWh) }
         tests.forEach { row("physicalTest", PhysicalTests.byId(it.testId).name(lang), "${it.status} ${it.note}") }
         a.findings.forEach { row("finding", it.severity.name, it.title) }
-        return installer.saveReport("${baseName(e)}.csv", "text/csv", sb.toString().toByteArray())
+        return installer.saveReport("${baseName(e)}.csv", "text/csv", sb.toString().toByteArray(), folder(e))
     }
 
     /** Comparte un archivo con la app elegida; si no está instalada, abre el selector del sistema. */

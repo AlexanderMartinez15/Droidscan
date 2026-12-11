@@ -33,9 +33,9 @@ class PdfReportGenerator(private val l: Lang, private val settings: AppSettings,
     private lateinit var c: Canvas
     private var y = 0f; private var pageNo = 0; private var title = ""; private var id = ""
 
-    fun build(e: DiagnosisEntity, d: Diagnosis, a: Analysis, tests: List<TestResultEntity>): ByteArray {
+    fun build(e: DiagnosisEntity, d: Diagnosis, a: Analysis, tests: List<TestResultEntity>, repairs: Map<String, Boolean> = emptyMap()): ByteArray {
         doc = PdfDocument(); id = e.id; pageNo = 0
-        summary(e, d, a); hardware(d, tests); system(d); recommendations(e, d, a); appendix(d)
+        summary(e, d, a); hardware(d, tests); system(d); recommendations(e, d, a); repairGuide(a, repairs); appendix(d)
         finishPage()
         val out = ByteArrayOutputStream(); doc.writeTo(out); doc.close(); return out.toByteArray()
     }
@@ -318,6 +318,8 @@ class PdfReportGenerator(private val l: Lang, private val settings: AppSettings,
     private fun recommendations(e: DiagnosisEntity, d: Diagnosis, a: Analysis) {
         newPage(l.t("Recomendaciones", "Recommendations"))
         section(l.t("Problemas encontrados", "Issues found"))
+        para(l.t("Explicación completa de cada hallazgo. La lista de reparación lista para trabajar está en la página siguiente.",
+            "Full explanation of each finding. The ready-to-work repair checklist is on the next page."), 8.5f, MUTED)
         val list = a.findings.filter { it.severity != Severity.INFO } + a.findings.filter { it.severity == Severity.INFO }
         if (list.isEmpty()) para(l.t("No se detectaron problemas con los datos disponibles.", "No issues detected with the available data."), color = GREEN)
         list.forEach { f ->
@@ -344,6 +346,44 @@ class PdfReportGenerator(private val l: Lang, private val settings: AppSettings,
         txt("${l.t("Técnico", "Technician")}: ${e.technicianName}", M + 10, y + 4, 8.5f, MUTED, false, 210f)
         txt(l.t("Conformidad del cliente", "Customer acknowledgement"), W - M - 220, y + 4, 8.5f, MUTED, false, 210f)
         y += 30
+    }
+
+    // ---------------------------------------------------------------- página extra: qué reparar
+    /** Checklist de taller lista para trabajar: una línea por hallazgo, ordenada por urgencia, sin la prosa explicativa. */
+    private fun repairGuide(a: Analysis, repairs: Map<String, Boolean>) {
+        newPage(l.t("Qué reparar", "What to repair"))
+        val actionable = a.findings.filter { it.severity != Severity.INFO }
+        if (actionable.isEmpty()) {
+            para(l.t("No hay reparaciones pendientes según la evidencia recopilada.", "No pending repairs based on the collected evidence."), color = GREEN)
+            return
+        }
+        val done = actionable.count { repairs[it.key] == true }
+        para(l.t("Marcadas como resueltas en la app: $done de ${actionable.size}.", "Marked resolved in the app: $done of ${actionable.size}."), 9f, MUTED)
+        para(l.t("Los tiempos son una referencia aproximada, no una medición.", "Times are a rough reference, not a measurement."), 8f, GREY)
+        gap(6f)
+        val tiers = listOf(Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW)
+        for (sev in tiers) {
+            val items = actionable.filter { it.severity == sev }
+            if (items.isEmpty()) continue
+            section(RepairEstimate.tier(l, sev))
+            items.forEach { f ->
+                val status = repairs[f.key]
+                val titleLay = layout(f.title, 9.5f, INK, true, W - 2 * M - 110)
+                val actionLay = layout(f.action, 8.5f, INK, false, W - 2 * M - 110)
+                need(maxOf(titleLay.height + actionLay.height, 26f) + 20f)
+                // casilla de verificación
+                val box = RectF(M + 8, y + 2, M + 20, y + 14)
+                c.drawRoundRect(box, 2f, 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.4f; color = if (status == true) GREEN else LINE })
+                if (status == true) { c.drawLine(box.left + 2, box.top + 7, box.left + 5, box.bottom - 2, Paint().apply { color = GREEN; strokeWidth = 1.8f })
+                    c.drawLine(box.left + 5, box.bottom - 2, box.right - 1, box.top + 2, Paint().apply { color = GREEN; strokeWidth = 1.8f }) }
+                c.save(); c.translate(M + 30, y); titleLay.draw(c); c.restore()
+                f.replace?.let { chip(l.t("PIEZA", "PART"), sevColor(sev), W - M - 70, y + 1) }
+                y += titleLay.height + 2
+                c.save(); c.translate(M + 30, y); actionLay.draw(c); c.restore(); y += actionLay.height + 2
+                para(RepairEstimate.of(l, f.cat, sev, f.replace != null) + (f.replace?.let { " · $it" } ?: ""), 7.5f, MUTED, 30f)
+                gap(10f)
+            }
+        }
     }
 
     // ---------------------------------------------------------------- anexos
