@@ -71,5 +71,5 @@ object KeyboardLayout {
 
     /** true si TODOS los caracteres del texto tienen mapeo conocido para esa distribución. */
     fun supports(layout: KbLayout, text: String): Boolean = text.all { map(layout, it) != null }
-    fun unsupportedChars(layout: KbLayout, text: String): List<Char> = text.filter { map(layout, it) == null }.distinct()
+    fun unsupportedChars(layout: KbLayout, text: String): List<Char> = text.filter { map(layout, it) == null }.toList().distinct()
 }

@@ -39,7 +39,11 @@ fun ResultScreen(vm: AppViewModel, id: String, onTests: () -> Unit, onEquipment:
                 0 -> summaryTab(x, vm, alive && session == id, onTests, onEquipment)
                 1 -> hardwareTab(x, l)
                 2 -> systemTab(x, l)
-                else -> findingsTab(x, vm)
+                else -> {
+                    val repairs by vm.observeRepairs(x.entity.id).collectAsState(initial = emptyList())
+                    val repairMap = repairs.associate { it.findingKey to it.done }
+                    findingsTab(x, vm, repairMap)
+                }
             }
         }
         Surface(color = Surface1) {
@@ -182,9 +186,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.systemTab(x: Loaded, 
             a.gatewayReachable?.let { if (it) "${a.latencyMs} ms" else l.t("gateway sin respuesta", "gateway unreachable") }).joinToString(" · ")) } } }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.findingsTab(x: Loaded, vm: AppViewModel) {
-    val repairs by vm.observeRepairs(x.entity.id).collectAsState(initial = emptyList())
-    val repairMap = repairs.associate { it.findingKey to it.done }
+private fun androidx.compose.foundation.lazy.LazyListScope.findingsTab(x: Loaded, vm: AppViewModel, repairMap: Map<String, Boolean>) {
     val actionable = x.analysis.findings.filter { it.severity != Severity.INFO }
     if (x.analysis.findings.isEmpty()) item { Text(LocalLangText("Sin problemas detectados con los datos disponibles.", "No issues detected with available data."), color = Good) }
     if (actionable.isNotEmpty()) item {

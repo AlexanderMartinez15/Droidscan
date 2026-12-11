@@ -370,7 +370,8 @@ class PdfReportGenerator(private val l: Lang, private val settings: AppSettings,
                 val status = repairs[f.key]
                 val titleLay = layout(f.title, 9.5f, INK, true, W - 2 * M - 110)
                 val actionLay = layout(f.action, 8.5f, INK, false, W - 2 * M - 110)
-                need(maxOf(titleLay.height + actionLay.height, 26f) + 20f)
+                val blockH: Float = (titleLay.height + actionLay.height).toFloat()
+                need((if (blockH > 26f) blockH else 26f) + 20f)
                 // casilla de verificación
                 val box = RectF(M + 8, y + 2, M + 20, y + 14)
                 c.drawRoundRect(box, 2f, 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.4f; color = if (status == true) GREEN else LINE })
